@@ -1,13 +1,16 @@
-const cacheName = 'jornada-biblica-estudo-v2.1';
+const cacheName = 'jornada-biblica-estudo-v3.0';
 const scope = self.registration.scope;
 const absolute = (path) => new URL(path,scope).href;
 const core = [
-  './index.html','./style.css?v=2.1','./app.js?v=2.1','./manifest.webmanifest',
+  './index.html','./style.css?v=3.0','./app.js?v=3.0','./manifest.webmanifest',
   './assets/icone-192.png','./assets/icone-512.png','./data/books.json','./data/editorial.json',
   './data/harpa.json','./data/GEN.json','./data/JHN.json'
 ];
+const scenes = ['arca','arco','devocional-jardim','ester','jornada-caminho','moises-cesto',
+  'moises-descoberta','prayer','travessia'].map(name => './assets/cenas/' + name + '.webp');
 const optional = ['./assets/amanhecer.jpg','./assets/livros/GEN.webp','./assets/livros/JHN.webp',
-  './assets/livros/PSA.webp','./data/harpa-conteudo.json','./data/oracoes-artes.json'];
+  './assets/livros/PSA.webp','./data/harpa-conteudo.json','./data/oracoes-artes.json',
+  './data/ilustracoes.json',...scenes];
 self.addEventListener('install', event => {
   event.waitUntil((async () => {
     const cache = await caches.open(cacheName);

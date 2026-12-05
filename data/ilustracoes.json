@@ -1,0 +1,28 @@
+{
+  "chapters": {
+    "GEN/7": [
+      {"first":8,"last":9,"title":"Os animais entram na arca","file":"arca.webp","description":"A arca de Noé, com animais próximos à entrada."}
+    ],
+    "GEN/9": [
+      {"first":13,"last":16,"title":"O sinal da aliança","file":"arco.webp","description":"Um arco-íris sobre um vale, imagem do sinal descrito na passagem."}
+    ],
+    "EXO/2": [
+      {"first":3,"last":3,"title":"Moisés no cesto","file":"moises-cesto.webp","description":"O cesto de Moisés entre os juncos à margem do rio."},
+      {"first":5,"last":6,"title":"A descoberta no rio","file":"moises-descoberta.webp","description":"A filha de Faraó olha para o cesto de Moisés."}
+    ],
+    "EXO/14": [
+      {"first":21,"last":22,"title":"A travessia do mar","file":"travessia.webp","description":"O povo atravessa o caminho aberto entre as águas."}
+    ],
+    "EST/5": [
+      {"first":1,"last":2,"title":"Ester diante do rei","file":"ester.webp","description":"Ester veste trajes reais em uma representação do ambiente da corte."}
+    ]
+  },
+  "prayers": {
+    "GEN/1:26-31":"devocional-jardim.webp",
+    "GEN/12:1-9":"jornada-caminho.webp",
+    "EXO/2:5-6":"moises-descoberta.webp",
+    "EXO/14:13":"travessia.webp",
+    "EXO/33:15":"prayer.webp",
+    "EST/4:14":"ester.webp"
+  }
+}

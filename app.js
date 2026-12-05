@@ -40,6 +40,7 @@ let books, editorial, hymns, locationVersion = 0, current, selectedVerse, instal
 const cache = new Map();
 const colors = {ouro:'#ffe49a', rosa:'#ffc7d6', laranja:'#ffd1aa', verde:'#c8edbb', azul:'#cfe4ff'};
 const readings = {
+  'EXO/2': {title:'O nascimento de Moisés', detail:'O capítulo acompanha o nascimento de Moisés, sua descoberta pela filha de Faraó e os acontecimentos que o levam a Midiã.', refs:[['ACT',7,20],['HEB',11,23]]},
   'GEN/1': {title:'A criação', detail:'O capítulo organiza a criação em seis dias. Primeiro aparecem as distinções que ordenam o mundo, como luz e trevas. Depois surgem os seres que habitam esses espaços. A imagem de Deus em 1:26–27 orienta a leitura da responsabilidade humana diante da criação.', refs:[['PSA',8,4],['JHN',1,1]]},
   'JHN/14': {title:'O caminho, a verdade e a vida', detail:'Jesus fala aos discípulos no contexto de sua despedida. O diálogo com Tomé dá lugar à afirmação de 14:6, e a segunda parte do capítulo trata da presença do Consolador e da promessa de paz.', refs:[['JHN',13,36],['JHN',16,7],['ACT',2,1]]}
 };
@@ -191,6 +192,23 @@ function formatVerse(id,ch,number,body) {
   }
   return escape(body);
 }
+const illustrationFile = (file) => typeof file === 'string' && /^[a-z0-9-]+\.webp$/.test(file);
+function scenesFor(id,ch) {
+  const items = illustrations.chapters?.[id + '/' + ch];
+  return Array.isArray(items) ? items.filter(item => item && Number.isInteger(item.first) &&
+    Number.isInteger(item.last) && item.last >= item.first && illustrationFile(item.file)) : [];
+}
+function sceneFigure(scene) {
+  return `<figure class="passage-figure"><img src="./assets/cenas/${scene.file}" alt="${escape(scene.description)}"
+    width="640" height="360" loading="lazy" decoding="async"></figure>`;
+}
+function sceneCards(id,ch,scenes) {
+  if(!scenes.length) return '';
+  return `<section class="chapter-scenes"><span class="eyebrow">Neste capítulo</span><h2>Cenas da passagem</h2>
+    ${scenes.map(scene => `<a class="scene-card" href="${bibleLink(id,ch,scene.first)}">${sceneFigure(scene)}
+      <div class="scene-caption"><span class="eyebrow">${escape(label(id,ch,scene.first) + (scene.last === scene.first ? '' : '–' + scene.last))}</span>
+      <h3>${escape(scene.title)}</h3></div></a>`).join('')}</section>`;
+}
 function studyContent(id,ch) {
   const data = editorial[id], study = readings[id + '/' + ch];
   const refs = study?.refs.map(([b,c,v]) => `<li><a href="${bibleLink(b,c,v)}">${escape(label(b,c,v))}</a></li>`).join('');
@@ -211,20 +229,21 @@ async function renderBible(parts,version) {
   preferences.last = book.id + '/' + ch;
   save();
   const previous = adjacent(book.id,ch,-1), next = adjacent(book.id,ch,1);
+  const scenes = scenesFor(book.id,ch);
   main.innerHTML = `<div class="layout"><aside class="library" aria-label="Livros da Bíblia">${bookList(book.id)}</aside>
   <article class="reader"><div class="chapter-bar">
   ${previous ? `<a class="button" aria-label="Capítulo anterior" href="${previous}">‹</a>` : '<button disabled aria-label="Capítulo anterior">‹</button>'}
   <button data-action="books" class="mobile-books">Livros</button><button data-action="chapters">Capítulo ${ch} ▾</button>
   ${next ? `<a class="button" aria-label="Próximo capítulo" href="${next}">›</a>` : '<button disabled aria-label="Próximo capítulo">›</button>'}
   </div>${cover(book.id,'reader-cover')}<div class="reading-head"><h1>${escape(label(book.id,ch))}</h1><button data-action="listen">▷ Ouvir capítulo</button></div>
-  <div class="chips"><span class="eyebrow">Bíblia Livre · BLIVRE</span><button class="study-toggle" data-action="chapter-study">Estudo</button><button data-action="featured">Palavras de esperança</button></div>
+  <div class="chips"><span class="eyebrow">Bíblia Livre · BLIVRE</span><button class="study-toggle" data-action="chapter-study">Estudo</button><button data-action="featured">Palavras de esperança</button>${scenes.length ? '<button class="scenes-toggle" data-action="scenes">Cenas da passagem</button>' : ''}</div>
   <p class="section-title">${escape(readings[book.id + '/' + ch]?.title || 'Texto bíblico')}</p>
   ${verses.map(([v,body]) => {
     const key = book.id + '/' + ch + '/' + v;
     const mark = colors[preferences.marks[key]];
     return `<button class="verse ${featured.some(([b,c,n]) => b === book.id && c === ch && n === v) ? 'editorial-mark' : ''}" id="verso-${escape(v)}" data-verse="${escape(v)}" ${mark ? `data-mark style="--mark:${mark}"` : ''}>
     <span class="num">${escape(v)}</span><span class="verse-text">${formatVerse(book.id,ch,v,body)}${preferences.notes[key] ? ' <small aria-label="Com anotação">✎</small>' : ''}</span></button>`;
-  }).join('')}</article><aside class="study" aria-label="Estudo"><div class="study-feature"><span class="eyebrow">Seleção de passagens</span><h2>Palavras de esperança</h2>${featuredLinks()}</div>${studyContent(book.id,ch)}</aside></div>`;
+  }).join('')}</article><aside class="study" aria-label="Estudo">${sceneCards(book.id,ch,scenes)}<div class="study-feature"><span class="eyebrow">Seleção de passagens</span><h2>Palavras de esperança</h2>${featuredLinks()}</div>${studyContent(book.id,ch)}</aside></div>`;
   if (focusVerse) {
     const element = document.getElementById('verso-' + focusVerse);
     if(element) { element.scrollIntoView({block:'center'}); element.focus({preventScroll:true}); }
@@ -235,13 +254,19 @@ function displayPrayers(parts) {
   const intro = editorial[book.id];
   const index = Number(parts[1]) - 1;
   const prayerText = ([ref,title,request],i) => {
-    const art = prayerArt[book.id + '/' + (i+1)];
+    const customArt = prayerArt[book.id + '/' + (i+1)];
+    const defaultArt = illustrations.prayers?.[book.id + '/' + ref];
+    const source = illustrationFile(customArt) ? './assets/oracoes/' + customArt :
+      illustrationFile(defaultArt) ? './assets/cenas/' + defaultArt : '';
     const [ch,v] = ref.split(':');
-    return `<article class="card" id="oracao-${intro.prayers.findIndex(item => item[0] === ref) + 1}">${typeof art === 'string' && /^[a-z0-9-]+\.webp$/.test(art) ? `<img class="prayer-cover" src="./assets/oracoes/${art}" alt="" loading="lazy">` : ''}<div class="eyebrow">${escape(book.name + ' ' + ref)}</div><h3>${escape(title)}</h3><p>Senhor, ${escape(request)}. Ajuda-nos a viver esta oração nas escolhas de hoje. Amém.</p><a href="${bibleLink(book.id,ch,v.split('-')[0])}">Ler passagem</a></article>`;
+    return `<article class="card prayer-card" id="oracao-${i+1}">
+      ${source ? `<img class="prayer-cover" src="${source}" alt="" width="640" height="360" loading="lazy" decoding="async">` : ''}
+      <div class="prayer-copy"><div class="eyebrow">${escape(book.name + ' ' + ref)}</div><h3>${escape(title)}</h3>
+      <p>Senhor, ${escape(request)}. Ajuda-nos a viver esta oração nas escolhas de hoje. Amém.</p>
+      <a href="${bibleLink(book.id,ch,v.split('-')[0])}">Ler passagem</a></div></article>`;
   };
-  main.innerHTML = `<section class="page"><div class="banner book-banner" style="--banner:url('./assets/livros/${book.id}.webp')"><h1>Orações de ${escape(book.name)}</h1><p>${escape(intro.intro)}</p></div>
-    <div class="formline"><button data-action="pick-prayer" data-book="${book.id}">${escape(book.name)} ▾</button></div>
-    <div class="cards">${intro.prayers.map(prayerText).join('')}</div></section>`;
+  main.innerHTML = `<section class="page prayer-page"><div class="prayer-heading"><div><span class="eyebrow">Orações por livro</span><h1>Orações de ${escape(book.name)}</h1><p>${escape(intro.intro)}</p></div><button data-action="pick-prayer" data-book="${book.id}">Escolher livro ▾</button></div>
+    <div class="cards prayer-cards">${intro.prayers.map(prayerText).join('')}</div></section>`;
   if(index >= 0 && index < 3) $('#oracao-' + (index+1)).scrollIntoView({block:'center'});
 }
 function displayStudies(parts) {
@@ -252,10 +277,13 @@ function displayStudies(parts) {
   <article class="card"><h3>Estudos de capítulo</h3><p><a href="#biblia/GEN/1">Gênesis 1 · A criação</a></p><p><a href="#biblia/JHN/14">João 14 · O caminho, a verdade e a vida</a></p></article>
   <article class="card"><h3>Glossário</h3><p><strong>Torá</strong> · termo hebraico para instrução ou lei, usado também para os cinco primeiros livros.</p><p><strong>Abbá</strong> · palavra aramaica para pai, preservada em Marcos 14:36.</p><p><strong>Evangelho</strong> · do grego <i>euangélion</i>, boa notícia.</p></article></div></section>`;
 }
-let hymnContent, prayerArt = {}, recording;
+let hymnFilter = {query:'', favorites:false};
+let hymnContent, prayerArt = {}, illustrations = {}, recording;
 function showHymnRows() {
-  const q = normalize($('#hymn-search').value);
+  const query = $('#hymn-search').value;
   const favoritesOnly = $('#hymn-faves').checked;
+  hymnFilter = {query,favorites:favoritesOnly};
+  const q = normalize(query);
   const rows = hymns.filter(([n,title]) => (!favoritesOnly || preferences.hymns[n]) &&
     (!q || (/^\d+$/.test(q) ? n === Number(q) : normalize(title).includes(q))));
   $('#hymn-count').textContent = rows.length + (rows.length === 1 ? ' hino' : ' hinos');
@@ -294,17 +322,17 @@ async function renderHarpa(parts,version) {
   const hasRecording = entry && typeof hymnContent[n]?.audio === 'string';
   main.innerHTML = `<section class="page harpa-page ${entry ? 'hymn-open' : ''}">
     <aside class="hymn-catalog"><h1>Harpa Cristã</h1>
-      <div class="formline"><input id="hymn-search" type="search" placeholder="Buscar hino por número ou título" aria-label="Buscar hino por número ou título"><label><input type="checkbox" id="hymn-faves"> Favoritos</label></div>
+      <div class="formline hymn-filters"><input id="hymn-search" value="${escape(hymnFilter.query)}" type="search" placeholder="Buscar hino por número ou título" aria-label="Buscar hino por número ou título"><label><input type="checkbox" id="hymn-faves" ${hymnFilter.favorites ? 'checked' : ''}> Favoritos</label></div>
       <p id="hymn-count" class="eyebrow" aria-live="polite"></p><div id="hymn-rows" class="rows"></div>
     </aside>
     <article class="hymn-reader">${entry ? `<div class="banner hymn-banner"><span class="eyebrow">Hino ${String(n).padStart(3,'0')}</span><h2>${escape(title)}</h2></div>
-    <div class="formline"><a class="button" href="#harpa">‹ Catálogo</a>
+    <div class="formline"><a class="button" href="#harpa">‹ Catálogo</a><button data-hymn-detail="${n}" aria-pressed="${Boolean(preferences.hymns[n])}">${preferences.hymns[n] ? '★ Favorito' : '☆ Favoritar'}</button>
       ${sections.length ? `<button data-hymn-audio="${n}">▷ Ouvir narração</button>` : ''}
       ${hasRecording ? `<button id="recording-toggle" data-recording="${n}">▷ Tocar gravação</button><input id="recording-seek" type="range" min="0" max="0" value="0" step="0.1" aria-label="Progresso da gravação">` : ''}
     </div>
     ${sections.length ? sections.map(({title:heading,text},i) => `<section class="card hymn-section" data-hymn-section="${i}"><h3>${escape(heading || 'Estrofe ' + (i+1))}</h3><p>${escape(text)}</p></section>`).join('') : '<p class="card hymn-section">Letra e narração ainda indisponíveis nesta edição.</p>'}
     ${hymnContent[n]?.credit ? `<p class="hint">${escape(hymnContent[n].credit)}</p>` : ''}`
-    : '<div class="banner hymn-banner"><h2>Harpa Cristã</h2><p>Escolha um hino no catálogo.</p></div>'}</article></section>`;
+    : '<div class="banner hymn-banner"><h2>Harpa Cristã</h2><p>Escolha um hino no catálogo para abrir sua página.</p></div>'}</article></section>`;
   $('#hymn-search').oninput = showHymnRows;
   $('#hymn-faves').onchange = showHymnRows;
   showHymnRows();
@@ -343,7 +371,7 @@ async function route(resetScroll = true) {
   if (!books || !editorial) return;
   const [tab,...parts] = window.location.hash.slice(1).split('/');
   const active = branches.some(([key]) => key === tab) ? tab : tab === 'busca' ? 'busca' : 'biblia';
-  $('#nav').innerHTML = branches.map(([key,text,icon]) => `<a href="#${key}" ${key === active ? 'aria-current="page"' : ''}><span class="icon" aria-hidden="true">${icon}</span>${text}</a>`).join('');
+  $('#nav').innerHTML = branches.map(([key,text,icon]) => `<a href="#${key}" aria-label="${text}" ${key === active ? 'aria-current="page"' : ''}><span class="icon" aria-hidden="true">${icon}</span><span class="nav-label">${text}</span>${key === 'harpa' ? '<span class="nav-short" aria-hidden="true">Harpa</span>' : ''}</a>`).join('');
   if (modalOpen() && resetScroll) closeModal();
   if(recording && resetScroll) { recording.pause(); recording = null; }
   if (resetScroll) window.scrollTo(0,0);
@@ -434,6 +462,8 @@ function showVerse(number) {
   if(!verse) return;
   selectedVerse = {number,key:current.book.id + '/' + current.ch + '/' + number,text:verse[1]};
   const title = label(current.book.id,current.ch,number);
+  const scene = /^\d+$/.test(number) && scenesFor(current.book.id,current.ch).find(
+    item => Number(number) >= item.first && Number(number) <= item.last);
   const prayers = editorial[current.book.id].prayers.map(([where,heading],i) => {
     const [ch,range] = where.split(':');
     const [start,end = start] = range.split('-').map(Number);
@@ -441,6 +471,7 @@ function showVerse(number) {
       ? `<p><a href="#oracoes/${current.book.id}/${i+1}">${escape(heading)}</a></p>` : '';
   }).join('');
   showDialog(title,`<p class="verse-preview">${formatVerse(current.book.id,current.ch,number,verse[1])}</p>
+  ${scene ? `<div class="modal-scene">${sceneFigure(scene)}<p class="hint">${escape(scene.title)}</p></div>` : ''}
   <div class="actions"><button data-action="verse-audio">Ouvir</button><button data-action="copy">Copiar</button><button data-action="share">Compartilhar</button></div>
   <h3>Destaque</h3><div class="actions">${Object.entries(colors).map(([name,color]) => `<button data-color="${name}" style="background:${color};color:#202333">${name}</button>`).join('')}<button data-color="">Remover</button></div>
   <label for="note">Sua anotação</label><textarea id="note">${escape(preferences.notes[selectedVerse.key])}</textarea><button data-action="note">Salvar anotação</button>
@@ -534,6 +565,15 @@ document.addEventListener('click', async event => {
     return;
   }
   if(button.dataset.verse) { showVerse(button.dataset.verse); return; }
+  if(button.dataset.hymnDetail) {
+    const n = button.dataset.hymnDetail;
+    preferences.hymns[n] = !preferences.hymns[n];
+    save();
+    button.textContent = preferences.hymns[n] ? '★ Favorito' : '☆ Favoritar';
+    button.setAttribute('aria-pressed',String(Boolean(preferences.hymns[n])));
+    showHymnRows();
+    return;
+  }
   if(button.dataset.hymn) {
     const n = button.dataset.hymn;
     preferences.hymns[n] = !preferences.hymns[n];
@@ -568,6 +608,7 @@ document.addEventListener('click', async event => {
   if(action === 'pick-prayer') chooseBook('oracoes',button.dataset.book);
   if(action === 'pick-study') chooseBook('estudos',button.dataset.book);
   if(action === 'featured') showDialog('Palavras de esperança', '<div class="featured-grid">' + featuredLinks() + '</div>');
+  if(action === 'scenes') showDialog('Cenas da passagem',sceneCards(current.book.id,current.ch,scenesFor(current.book.id,current.ch)));
   if(action === 'chapter-study') showDialog('Estudo',studyContent(current.book.id,current.ch));
   if(action === 'listen') startAudio();
   if(action === 'verse-audio') { closeModal(); startAudio(selectedVerse.number); }
@@ -637,7 +678,7 @@ document.addEventListener('change', async event => {
 });
 window.addEventListener('hashchange',() => route());
 try {
-  [books,editorial,prayerArt] = await Promise.all([fetchJSON('books'),fetchJSON('editorial'),fetchOptional('oracoes-artes')]);
+  [books,editorial,prayerArt,illustrations] = await Promise.all([fetchJSON('books'),fetchJSON('editorial'),fetchOptional('oracoes-artes'),fetchOptional('ilustracoes')]);
   if(!window.location.hash) history.replaceState(null,'','#biblia');
   await route();
 } catch {

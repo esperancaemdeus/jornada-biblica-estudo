@@ -57,3 +57,51 @@ nav{display:flex;gap:clamp(.2rem,1.2vw,1rem);white-space:nowrap}nav a{text-decor
   .modal-panel{width:100%;max-height:82dvh}
   .verse{grid-template-columns:2.65rem minmax(0,1fr);gap:.5rem;padding-block:.43rem}
 }
+
+/* Paleta e leitura ilustrada da Jornada Bíblica. */
+:root{--navy:#102a20;--gold:#81561d;--paper:#fcf8ee;--wash:#f0ebdd;--ink:#1c3227;--line:#ddd0b3;--deep:#102a20}
+:root[data-theme=dark]{--navy:#102a20;--paper:#13231b;--wash:#1e3125;--ink:#f2ead6;--line:#455744;--gold:#f0c674}
+.top,.dialog-head,.hymn-banner{background:var(--deep)}
+.brand img{border-color:#b28c53}
+.nav-short{display:none}
+.play:hover{background:#254536}
+.library{padding-top:1.25rem}
+.library .book-card,.picker-books .book-card{border-radius:10px}
+.reader-cover{border-radius:13px}
+.study{padding-top:1.3rem}
+.chapter-scenes{margin:0 1.25rem 1.4rem}
+.chapter-scenes h2{margin:.4rem 0 .8rem}
+.scene-card{display:block;overflow:hidden;text-decoration:none;border:1px solid var(--line);border-radius:13px;margin:.7rem 0;color:var(--ink);background:var(--paper)}
+.scene-card:hover h3{text-decoration:underline}
+.scene-caption{padding:.65rem .85rem .8rem}
+.scene-caption h3{margin:.28rem 0 0;font-size:1.13rem}
+.passage-figure{margin:0}
+.passage-figure img,.prayer-cover{width:100%;height:auto;aspect-ratio:16/9;object-fit:cover;display:block}
+.modal-scene{margin:.85rem 0}
+.modal-scene img{border-radius:10px}
+.modal-scene p{margin:.45rem 0}
+.scenes-toggle{display:none}
+.modal-panel .chapter-scenes{margin:0}
+.modal-panel .chapter-scenes>h2,.modal-panel .chapter-scenes>.eyebrow{display:none}
+.prayer-heading{display:flex;align-items:center;justify-content:space-between;gap:1rem;padding:1.15rem 0 1.1rem}
+.prayer-heading h1{margin:.4rem 0 .55rem}
+.prayer-heading p{max-width:68ch;line-height:1.5}
+.prayer-heading button{flex:none}
+.prayer-card{padding:0;overflow:hidden;background:var(--paper);box-shadow:0 4px 12px #2434260b}
+.prayer-card img{border-radius:0;margin:0}
+.prayer-copy{padding:1.1rem}
+.prayer-copy a{font-size:.9rem;color:var(--gold);font-weight:650}
+.hymn-open .hymn-reader{position:sticky;top:86px;align-self:start}
+.hymn-catalog .rows{gap:.25rem}
+.hymn-catalog .row{border-radius:8px}
+.hymn-filters label{display:flex;align-items:center;gap:.25rem}
+@media(max-width:1080px){.scenes-toggle{display:inline-block}}
+:root[data-focus=true] .scenes-toggle{display:inline-block}
+@media(max-width:700px){
+  nav a:has(.nav-short) .nav-label{display:none}
+  nav .nav-short{display:block}
+  .prayer-heading{display:block}
+  .prayer-heading button{margin-top:.85rem}
+  .prayer-cards{grid-template-columns:1fr}
+  .hymn-open .hymn-reader{position:static}
+}

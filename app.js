@@ -303,9 +303,66 @@ function showHymnRows() {
     <a ${Number(location.hash.split('/')[1]) === n ? 'aria-current="page"' : ''} href="#harpa/${n}"><strong>${String(n).padStart(3,'0')}</strong> ${escape(title)}</a>
     <button data-hymn="${n}" aria-pressed="${Boolean(preferences.hymns[n])}" aria-label="Favoritar hino ${n}">${preferences.hymns[n] ? '★' : '☆'}</button></div>`).join('') || '<p>Nenhum hino encontrado.</p>';
 }
+const hymnStorageKey = 'jornada-biblica-harpa-letras-v1';
+let localHymns;
+function normalizeHymnImport(data) {
+  const result = {};
+  const clean = (text) => typeof text === 'string' ? text.replace(/<br\s*\/?\s*>/gi,'\n').trim() : '';
+  for(let n = 1; n <= 640; n++) {
+    const item = data?.[n];
+    if(!item || typeof item !== 'object') continue;
+    let sections;
+    if(Array.isArray(item.sections)) {
+      sections = item.sections.map((section,i) => ({
+        title:clean(section?.title) || 'Estrofe ' + (i+1), text:clean(section?.text)
+      }));
+    } else if(item.verses && typeof item.verses === 'object') {
+      const verses = Object.entries(item.verses).filter(([key]) => /^\d+$/.test(key))
+        .sort(([a],[b]) => Number(a) - Number(b));
+      sections = verses.map(([key,text]) => ({title:'Estrofe ' + key,text:clean(text)}));
+      const chorus = clean(item.coro);
+      if(chorus && sections.length) sections.splice(1,0,{title:'Refrão',text:chorus});
+    }
+    sections = sections?.filter(section => section.text);
+    if(sections?.length) result[n] = {sections};
+  }
+  return result;
+}
 function hymnSections(n) {
-  const entries = hymnContent[n]?.sections;
+  const entries = localHymns?.[n]?.sections || hymnContent?.[n]?.sections;
   return Array.isArray(entries) ? entries.filter(item => item && typeof item.text === 'string' && item.text.trim()) : [];
+}
+function showHymnImport() {
+  showDialog('Importar letras da Harpa',`
+    <p>Escolha um arquivo JSON de letras para leitura e narração neste dispositivo.</p>
+    <p class="hint">A importação fica neste navegador. O arquivo pode conter os 640 hinos ou apenas parte do hinário.</p>
+    <label for="harpa-import">Arquivo de letras (.json)</label>
+    <input id="harpa-import" type="file" accept=".json,application/json">
+    <p id="harpa-import-feedback" role="status"></p>`);
+}
+async function importHymns(field) {
+  const file = field.files?.[0];
+  const feedback = $('#harpa-import-feedback');
+  if(!file || !feedback) return;
+  field.disabled = true;
+  try {
+    if(file.size > 2_000_000) throw new Error('Escolha um arquivo JSON de até 2 MB.');
+    let data;
+    try { data = JSON.parse((await file.text()).replace(/^\uFEFF/,'')); }
+    catch { throw new Error('O arquivo não contém JSON válido.'); }
+    const imported = normalizeHymnImport(data);
+    const count = Object.keys(imported).length;
+    if(!count) throw new Error('Nenhuma letra reconhecida. Use um JSON organizado pelo número do hino.');
+    const merged = {...localHymns,...imported};
+    try { localStorage.setItem(hymnStorageKey,JSON.stringify(merged)); }
+    catch { throw new Error('O navegador não conseguiu guardar as letras. Libere espaço e tente novamente.'); }
+    localHymns = merged;
+    if(!dialog.contains(field)) return;
+    closeModal();
+    await route(false);
+    notify(count + (count === 1 ? ' hino importado.' : ' hinos importados.'));
+  } catch (error) { feedback.textContent = error.message; }
+  finally { field.disabled = false; }
 }
 function showRecording(n) {
   const filename = hymnContent[n]?.audio;
@@ -328,6 +385,11 @@ function showRecording(n) {
 async function renderHarpa(parts,version) {
   [hymns,hymnContent] = await Promise.all([hymns || fetchJSON('harpa'),hymnContent || fetchOptional('harpa-conteudo')]);
   if(version !== locationVersion) return;
+  if(!localHymns) {
+    try { localHymns = normalizeHymnImport(JSON.parse(localStorage.getItem(hymnStorageKey))); }
+    catch { localHymns = {}; }
+  }
+  const available = hymns.filter(([number]) => hymnSections(number).length).length;
   const entry = hymns.find(([number]) => number === Number(parts[0]));
   const [n,title] = entry || [];
   const sections = entry ? hymnSections(n) : [];
@@ -335,6 +397,7 @@ async function renderHarpa(parts,version) {
   main.innerHTML = `<section class="page harpa-page ${entry ? 'hymn-open' : ''}">
     <aside class="hymn-catalog"><h1>Harpa Cristã</h1>
       <div class="formline hymn-filters"><input id="hymn-search" value="${escape(hymnFilter.query)}" type="search" placeholder="Buscar hino por número ou título" aria-label="Buscar hino por número ou título"><label><input type="checkbox" id="hymn-faves" ${hymnFilter.favorites ? 'checked' : ''}> Favoritos</label></div>
+      <div class="formline harpa-acervo"><button data-action="hymn-import">Importar letras</button><span class="hint">${available} de ${hymns.length} letras disponíveis</span></div>
       <p id="hymn-count" class="eyebrow" aria-live="polite"></p><div id="hymn-rows" class="rows"></div>
     </aside>
     <article class="hymn-reader">${entry ? `<div class="banner hymn-banner"><span class="eyebrow">Hino ${String(n).padStart(3,'0')}</span><h2>${escape(title)}</h2></div>
@@ -342,7 +405,7 @@ async function renderHarpa(parts,version) {
       ${sections.length ? `<button data-hymn-audio="${n}">▷ Ouvir narração</button>` : ''}
       ${hasRecording ? `<button id="recording-toggle" data-recording="${n}">▷ Tocar gravação</button><input id="recording-seek" type="range" min="0" max="0" value="0" step="0.1" aria-label="Progresso da gravação">` : ''}
     </div>
-    ${sections.length ? sections.map(({title:heading,text},i) => `<section class="card hymn-section" data-hymn-section="${i}"><h3>${escape(heading || 'Estrofe ' + (i+1))}</h3><p>${escape(text)}</p></section>`).join('') : '<section class="card hymn-section hymn-unavailable"><h3>Letra ainda sem cadastro</h3><p>A narração ficará disponível neste hino quando a letra for incluída.</p></section>'}
+    ${sections.length ? sections.map(({title:heading,text},i) => `<section class="card hymn-section" data-hymn-section="${i}"><h3>${escape(heading || 'Estrofe ' + (i+1))}</h3><p>${escape(text)}</p></section>`).join('') : '<section class="card hymn-section hymn-unavailable"><h3>Letra ainda sem cadastro</h3><p>Importe um arquivo de letras para ler e ouvir este hino neste dispositivo.</p><button data-action="hymn-import">Importar letras</button></section>'}
     ${hymnContent[n]?.credit ? `<p class="hint">${escape(hymnContent[n].credit)}</p>` : ''}`
     : '<div class="banner hymn-banner"><h2>Harpa Cristã</h2><p>Escolha um hino no catálogo para abrir sua página.</p></div>'}</article></section>`;
   $('#hymn-search').oninput = showHymnRows;
@@ -615,6 +678,7 @@ document.addEventListener('click', async event => {
     return;
   }
   const action = button.dataset.action;
+  if(action === 'hymn-import') { showHymnImport(); return; }
   if(action === 'books') chooseBook('biblia',current.book.id);
   if(action === 'chapters') chooseChapter(current.book.id,current.ch);
   if(action === 'pick-prayer') chooseBook('oracoes',button.dataset.book);
@@ -657,6 +721,7 @@ document.addEventListener('click', async event => {
   }
 });
 document.addEventListener('change', async event => {
+  if(event.target.id === 'harpa-import') { await importHymns(event.target); return; }
   const field = event.target;
   if(field.id === 'recording-seek' && recording) recording.currentTime = Number(field.value);
   if(field.dataset.pref) {

@@ -1,8 +1,8 @@
-const cacheName = 'jornada-biblica-estudo-v3.0';
+const cacheName = 'jornada-biblica-estudo-v3.1';
 const scope = self.registration.scope;
 const absolute = (path) => new URL(path,scope).href;
 const core = [
-  './index.html','./style.css?v=3.0','./app.js?v=3.0','./manifest.webmanifest',
+  './index.html','./style.css?v=3.1','./app.js?v=3.1','./manifest.webmanifest',
   './assets/icone-192.png','./assets/icone-512.png','./data/books.json','./data/editorial.json',
   './data/harpa.json','./data/GEN.json','./data/JHN.json'
 ];

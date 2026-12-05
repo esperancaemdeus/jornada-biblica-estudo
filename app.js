@@ -1,6 +1,20 @@
 const $ = (selector) => document.querySelector(selector);
 const main = $('#main');
 const dialog = $('#dialog');
+const overlay = $('#dialog-overlay');
+const modalBackground = [$('.skip'),$('.top'),main,$('#player')];
+let previousFocus;
+const modalOpen = () => !overlay.hidden;
+const focusable = () => [...dialog.querySelectorAll('a[href],button,input,textarea,[tabindex="0"]')]
+  .filter(element => !element.disabled && element.getClientRects().length);
+function closeModal() {
+  if(!modalOpen()) return;
+  overlay.hidden = true;
+  document.body.classList.remove('modal-open');
+  modalBackground.forEach(element => { element.inert = false; });
+  if(previousFocus?.isConnected) previousFocus.focus({preventScroll:true});
+  previousFocus = null;
+}
 const preferencesKey = 'jornada-biblica-estudo-v1';
 let preferences = {last:'GEN/1', size:24, marks:{}, notes:{}, hymns:{}, speed:1, theme:'light', speech:true};
 try { Object.assign(preferences, JSON.parse(localStorage.getItem(preferencesKey))); } catch {}
@@ -42,6 +56,12 @@ const fetchJSON = async (name) => {
   if (!response.ok) throw new Error('Falha ao carregar ' + name);
   return response.json();
 };
+async function fetchOptional(name) {
+  try {
+    const value = await fetchJSON(name);
+    return value && typeof value === 'object' && !Array.isArray(value) ? value : {};
+  } catch { return {}; }
+}
 function getBook(id) {
   if (!cache.has(id)) {
     cache.set(id, fetchJSON(id).catch(error => { cache.delete(id); throw error; }));
@@ -52,15 +72,34 @@ const bookByID = (id) => books.find(book => book.id === id);
 const bibleLink = (id,ch,v) => '#biblia/' + id + '/' + ch + (v ? '/' + v : '');
 const label = (id,ch,v) => bookByID(id).name + ' ' + ch + (v ? ':' + v : '');
 function showDialog(title, html) {
+  const wasOpen = modalOpen();
+  if(!wasOpen) previousFocus = document.activeElement;
   $('#dialog-title').textContent = title;
   $('#dialog-body').innerHTML = html;
-  if (!dialog.open) dialog.showModal();
+  overlay.hidden = false;
+  document.body.classList.add('modal-open');
+  modalBackground.forEach(element => { element.inert = true; });
+  dialog.scrollTop = 0;
+  dialog.focus({preventScroll:true});
 }
-$('#close').onclick = () => dialog.close();
+$('#close').onclick = closeModal;
+overlay.addEventListener('click', event => { if(event.target === overlay) closeModal(); });
 dialog.addEventListener('click', event => {
   const link = event.target.closest('a[href^="#"]');
   if(link) { event.preventDefault(); goTo(link.getAttribute('href')); }
-  if(event.target === dialog) dialog.close();
+});
+document.addEventListener('keydown', event => {
+  if(!modalOpen()) return;
+  if(event.key === 'Escape') { event.preventDefault(); closeModal(); }
+  if(event.key !== 'Tab') return;
+  const controls = focusable();
+  const first = controls[0], last = controls.at(-1);
+  if(!first) { event.preventDefault(); return; }
+  if(document.activeElement === dialog || (event.shiftKey && document.activeElement === first) ||
+    (!event.shiftKey && document.activeElement === last)) {
+    event.preventDefault();
+    (event.shiftKey ? last : first).focus();
+  }
 });
 function notify(message) {
   $('#status').textContent = message;
@@ -112,7 +151,7 @@ function chooseBook(area,id) {
   update();
 }
 function goTo(hash) {
-  if(dialog.open) dialog.close();
+  if(modalOpen()) closeModal();
   if(window.location.hash === hash) route();
   else window.location.hash = hash;
 }
@@ -184,7 +223,7 @@ async function renderBible(parts,version) {
     const key = book.id + '/' + ch + '/' + v;
     const mark = colors[preferences.marks[key]];
     return `<button class="verse ${featured.some(([b,c,n]) => b === book.id && c === ch && n === v) ? 'editorial-mark' : ''}" id="verso-${escape(v)}" data-verse="${escape(v)}" ${mark ? `data-mark style="--mark:${mark}"` : ''}>
-    <span class="num">${escape(v)}</span><span>${formatVerse(book.id,ch,v,body)}${preferences.notes[key] ? ' <small aria-label="Com anotação">✎</small>' : ''}</span></button>`;
+    <span class="num">${escape(v)}</span><span class="verse-text">${formatVerse(book.id,ch,v,body)}${preferences.notes[key] ? ' <small aria-label="Com anotação">✎</small>' : ''}</span></button>`;
   }).join('')}</article><aside class="study" aria-label="Estudo"><div class="study-feature"><span class="eyebrow">Seleção de passagens</span><h2>Palavras de esperança</h2>${featuredLinks()}</div>${studyContent(book.id,ch)}</aside></div>`;
   if (focusVerse) {
     const element = document.getElementById('verso-' + focusVerse);
@@ -247,7 +286,7 @@ function showRecording(n) {
   player.play().catch(() => notify('Gravação indisponível.'));
 }
 async function renderHarpa(parts,version) {
-  [hymns,hymnContent] = await Promise.all([hymns || fetchJSON('harpa'),hymnContent || fetchJSON('harpa-conteudo')]);
+  [hymns,hymnContent] = await Promise.all([hymns || fetchJSON('harpa'),hymnContent || fetchOptional('harpa-conteudo')]);
   if(version !== locationVersion) return;
   const entry = hymns.find(([number]) => number === Number(parts[0]));
   const [n,title] = entry || [];
@@ -305,7 +344,7 @@ async function route(resetScroll = true) {
   const [tab,...parts] = window.location.hash.slice(1).split('/');
   const active = branches.some(([key]) => key === tab) ? tab : tab === 'busca' ? 'busca' : 'biblia';
   $('#nav').innerHTML = branches.map(([key,text,icon]) => `<a href="#${key}" ${key === active ? 'aria-current="page"' : ''}><span class="icon" aria-hidden="true">${icon}</span>${text}</a>`).join('');
-  if (dialog.open && resetScroll) dialog.close();
+  if (modalOpen() && resetScroll) closeModal();
   if(recording && resetScroll) { recording.pause(); recording = null; }
   if (resetScroll) window.scrollTo(0,0);
   try {
@@ -429,19 +468,19 @@ $('#settings').onclick = displaySettings;
 window.addEventListener('beforeinstallprompt', event => {
   event.preventDefault();
   installPrompt = event;
-  if(dialog.open && $('#dialog-title').textContent === 'Configurações') displaySettings();
+  if(modalOpen() && $('#dialog-title').textContent === 'Configurações') displaySettings();
 });
 window.addEventListener('appinstalled', () => {
   installPrompt = null;
   preferences.installed = true;
   save();
-  if(dialog.open && $('#dialog-title').textContent === 'Configurações') displaySettings();
+  if(modalOpen() && $('#dialog-title').textContent === 'Configurações') displaySettings();
 });
 async function copy(text) {
   if(navigator.clipboard?.writeText) return navigator.clipboard.writeText(text);
   const field = document.createElement('textarea');
   field.value = text;
-  (dialog.open ? $('#dialog-body') : document.body).append(field);
+  (modalOpen() ? $('#dialog-body') : document.body).append(field);
   field.select();
   const success = document.execCommand('copy');
   field.remove();
@@ -465,7 +504,9 @@ async function downloadOffline(button) {
     channel.port1.close();
     button.disabled = false;
     button.textContent = original;
-    notify(data.ok ? 'Bíblia pronta para leitura offline.' : 'O download ficou incompleto. Tente novamente.');
+    notify(data.ok
+      ? (data.missingCovers ? 'Bíblia pronta para leitura offline. Algumas capas não foram baixadas.' : 'Bíblia pronta para leitura offline.')
+      : 'O download ficou incompleto. Tente novamente.');
   };
   worker.postMessage({type:'offline',books:books.map(book => book.id)},[channel.port2]);
 }
@@ -503,7 +544,7 @@ document.addEventListener('click', async event => {
   if(button.dataset.color !== undefined && selectedVerse) {
     if(button.dataset.color) preferences.marks[selectedVerse.key] = button.dataset.color;
     else delete preferences.marks[selectedVerse.key];
-    save(); dialog.close(); route(false); return;
+    save(); closeModal(); route(false); return;
   }
   if(button.dataset.audio && audio) {
     if(button.dataset.audio === 'stop') stopAudio();
@@ -529,12 +570,12 @@ document.addEventListener('click', async event => {
   if(action === 'featured') showDialog('Palavras de esperança', '<div class="featured-grid">' + featuredLinks() + '</div>');
   if(action === 'chapter-study') showDialog('Estudo',studyContent(current.book.id,current.ch));
   if(action === 'listen') startAudio();
-  if(action === 'verse-audio') { dialog.close(); startAudio(selectedVerse.number); }
+  if(action === 'verse-audio') { closeModal(); startAudio(selectedVerse.number); }
   if(action === 'note') {
     const note = $('#note').value.trim();
     if(note) preferences.notes[selectedVerse.key] = note;
     else delete preferences.notes[selectedVerse.key];
-    save(); dialog.close(); route(false); notify('Anotação salva.');
+    save(); closeModal(); route(false); notify('Anotação salva.');
   }
   if(action === 'copy' || action === 'share') {
     const title = label(current.book.id,current.ch,selectedVerse.number);
@@ -590,16 +631,27 @@ document.addEventListener('change', async event => {
       if(Number.isInteger(data.size) && data.size >= 19 && data.size <= 37) preferences.size = data.size;
       if([.75,1,1.25,1.5].includes(data.speed)) preferences.speed = data.speed;
       for(const key of ['speech','focus']) if(typeof data[key] === 'boolean') preferences[key] = data[key];
-      save(); applyPreferences(); dialog.close(); route(false); notify('Dados importados.');
+      save(); applyPreferences(); closeModal(); route(false); notify('Dados importados.');
     } catch { notify('Arquivo de dados inválido.'); }
   }
 });
 window.addEventListener('hashchange',() => route());
 try {
-  [books,editorial,prayerArt] = await Promise.all([fetchJSON('books'),fetchJSON('editorial'),fetchJSON('oracoes-artes')]);
+  [books,editorial,prayerArt] = await Promise.all([fetchJSON('books'),fetchJSON('editorial'),fetchOptional('oracoes-artes')]);
   if(!window.location.hash) history.replaceState(null,'','#biblia');
   await route();
 } catch {
   main.innerHTML = '<p class="loading">Não foi possível abrir os dados do projeto. Sirva a pasta por HTTP para usar o aplicativo.</p>';
 }
-navigator.serviceWorker?.register('./sw.js').catch(() => {});
+if(navigator.serviceWorker) {
+  const hadController = Boolean(navigator.serviceWorker.controller);
+  let reloading = false;
+  navigator.serviceWorker.addEventListener('controllerchange', () => {
+    if(hadController && !reloading) {
+      reloading = true;
+      window.location.reload();
+    }
+  });
+  navigator.serviceWorker.register('./sw.js',{updateViaCache:'none'})
+    .then(registration => registration.update()).catch(() => {});
+}

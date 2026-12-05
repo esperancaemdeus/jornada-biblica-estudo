@@ -1,0 +1,480 @@
+const $ = (selector) => document.querySelector(selector);
+const main = $('#main');
+const dialog = $('#dialog');
+const preferencesKey = 'jornada-biblica-estudo-v1';
+let preferences = {last:'GEN/1', size:24, marks:{}, notes:{}, hymns:{}, speed:1, theme:'light', speech:true};
+try { Object.assign(preferences, JSON.parse(localStorage.getItem(preferencesKey))); } catch {}
+function save() {
+  try { localStorage.setItem(preferencesKey, JSON.stringify(preferences)); }
+  catch { notify('Não foi possível salvar neste navegador.'); }
+}
+function applyPreferences() {
+  const root = document.documentElement;
+  root.dataset.theme = preferences.theme;
+  root.dataset.focus = Boolean(preferences.focus);
+  root.style.setProperty('--size', preferences.size + 'px');
+}
+applyPreferences();
+const escape = (value) => String(value ?? '').replace(/[&<>"']/g, char => ({
+  '&':'&amp;', '<':'&lt;', '>':'&gt;', '"':'&quot;', "'":'&#39;'
+})[char]);
+const normalize = (value) => value.normalize('NFD').replace(/\p{Diacritic}/gu,'').trim().toLowerCase();
+const branches = [
+  ['biblia','Bíblia','▤'], ['estudos','Estudos','◇'], ['oracoes','Orações','♧'], ['harpa','Harpa Cristã','♫']
+];
+let books, editorial, hymns, locationVersion = 0, current, selectedVerse, installPrompt, statusTimer;
+const cache = new Map();
+const colors = {ouro:'#ffe49a', rosa:'#ffc7d6', laranja:'#ffd1aa', verde:'#c8edbb', azul:'#cfe4ff'};
+const readings = {
+  'GEN/1': {title:'A criação', detail:'O capítulo organiza a criação em seis dias. Primeiro aparecem as distinções que ordenam o mundo, como luz e trevas. Depois surgem os seres que habitam esses espaços. A imagem de Deus em 1:26–27 orienta a leitura da responsabilidade humana diante da criação.', refs:[['PSA',8,4],['JHN',1,1]]},
+  'JHN/14': {title:'O caminho, a verdade e a vida', detail:'Jesus fala aos discípulos no contexto de sua despedida. O diálogo com Tomé dá lugar à afirmação de 14:6, e a segunda parte do capítulo trata da presença do Consolador e da promessa de paz.', refs:[['JHN',13,36],['JHN',16,7],['ACT',2,1]]}
+};
+const speechMarks = {
+  'GEN/1': {
+    3:['god','Haja luz'], 6:['god','Haja expansão'], 9:['god','Juntem-se as águas'],
+    11:['god','Produza a terra'], 14:['god','Haja luminares'], 20:['god','Produzam as águas'],
+    22:['god','Frutificai'], 24:['god','Produza a terra'], 26:['god','Façamos'],
+    28:['god','Frutificai'], 29:['god','Eis que'], 30:['god','E a todo']
+  }
+};
+const fetchJSON = async (name) => {
+  const response = await fetch('./data/' + name + '.json');
+  if (!response.ok) throw new Error('Falha ao carregar ' + name);
+  return response.json();
+};
+function getBook(id) {
+  if (!cache.has(id)) {
+    cache.set(id, fetchJSON(id).catch(error => { cache.delete(id); throw error; }));
+  }
+  return cache.get(id);
+}
+const bookByID = (id) => books.find(book => book.id === id);
+const bibleLink = (id,ch,v) => '#biblia/' + id + '/' + ch + (v ? '/' + v : '');
+const label = (id,ch,v) => bookByID(id).name + ' ' + ch + (v ? ':' + v : '');
+function showDialog(title, html) {
+  $('#dialog-title').textContent = title;
+  $('#dialog-body').innerHTML = html;
+  if (!dialog.open) dialog.showModal();
+}
+$('#close').onclick = () => dialog.close();
+dialog.addEventListener('click', event => { if(event.target === dialog) dialog.close(); });
+function notify(message) {
+  $('#status').textContent = message;
+  clearTimeout(statusTimer);
+  statusTimer = setTimeout(() => { $('#status').textContent = ''; }, 3400);
+}
+function options(id) {
+  return books.map(book => `<option value="${book.id}" ${book.id === id ? 'selected' : ''}>${escape(book.name)}</option>`).join('');
+}
+function bookList(id) {
+  return ['Antigo Testamento','Novo Testamento'].map((name, i) =>
+    `<details ${bookByID(id).testament === i ? 'open' : ''}><summary>${name}</summary>` +
+    books.filter(book => book.testament === i).map(book =>
+      `<a class="${book.id === id ? 'selected' : ''}" href="${bibleLink(book.id,1)}">${escape(book.name)}</a>`).join('') +
+    '</details>').join('');
+}
+function adjacent(id,ch,delta) {
+  const index = books.findIndex(book => book.id === id);
+  const book = books[index];
+  const next = ch + delta;
+  if(next >= 1 && next <= book.count) return bibleLink(id,next);
+  const neighbor = books[index + delta];
+  return neighbor ? bibleLink(neighbor.id,delta < 0 ? neighbor.count : 1) : '';
+}
+function chapterSelector(id,ch) {
+  return `<label><span class="eyebrow">Capítulo</span> <select data-chapters aria-label="Capítulo">${Array.from({length:bookByID(id).count},(_,i) =>
+    `<option ${i + 1 === ch ? 'selected' : ''}>${i + 1}</option>`).join('')}</select></label>`;
+}
+function formatVerse(id,ch,number,body) {
+  if (!preferences.speech) return escape(body);
+  const mark = speechMarks[id + '/' + ch]?.[number];
+  if (mark) {
+    const start = body.indexOf(mark[1]);
+    if(start !== -1) {
+      const narration = {'3':'; e houve luz','9':': e foi assim','11':': e foi assim','15':': e foi assim','24':': e foi assim','30':': e foi assim'};
+      const ending = narration[number] ? body.indexOf(narration[number],start) : -1;
+      const end = ending < 0 ? body.length : ending;
+      return escape(body.slice(0,start)) + `<span class="${mark[0]}">${escape(body.slice(start,end))}</span>` + escape(body.slice(end));
+    }
+  }
+  if (id === 'JHN' && ch === 14) {
+    const start = number === '6' ? body.indexOf(':') + 1 : 0;
+    if (['1','2','3','4','6','7','9','10','11','12','13','14','15','16','17','18','19','20','21','23','24','25','26','27','28','29','30','31'].includes(number)) {
+      const inline = ['9','23'].includes(number) ? body.indexOf(':') + 1 : start;
+      if (!['6','9','23'].includes(number) || inline > 0) return escape(body.slice(0,inline)) + `<span class="jesus">${escape(body.slice(inline))}</span>`;
+    }
+  }
+  return escape(body);
+}
+function studyContent(id,ch) {
+  const data = editorial[id], study = readings[id + '/' + ch];
+  const refs = study?.refs.map(([b,c,v]) => `<li><a href="${bibleLink(b,c,v)}">${escape(label(b,c,v))}</a></li>`).join('');
+  const prepared = current?.book.id === id && current.ch === ch ? current.verses.filter(verse => verse[2]?.length) : [];
+  return `<details open><summary>Estudo do capítulo</summary><p>${escape(study?.detail || 'Abra um versículo para consultar as notas de tradução disponíveis nesta edição.')}</p></details>
+  <details><summary>Contexto do livro</summary><p>${escape(data.intro)}</p></details>
+  ${refs ? `<details><summary>Referências cruzadas</summary><ul>${refs}</ul></details>` : ''}
+  ${prepared.length ? `<details><summary>Notas da edição</summary><ul>${prepared.map(([v,,notes]) => `<li><a href="${bibleLink(id,ch,v)}">${escape(v)}</a> · ${escape(notes.join(' • '))}</li>`).join('')}</ul></details>` : ''}
+  <details><summary>Orações de ${escape(bookByID(id).name)}</summary><ul>${data.prayers.map(([ref,title],i) => `<li><a href="#oracoes/${id}/${i+1}">${escape(title)}</a> · ${escape(ref)}</li>`).join('')}</ul></details>`;
+}
+async function renderBible(parts,version) {
+  const [id,chapter,focusVerse] = parts.length ? parts : preferences.last.split('/');
+  const book = bookByID(id) || books[0];
+  const ch = Math.max(1,Math.min(book.count,parseInt(chapter,10) || 1));
+  const verses = (await getBook(book.id))[ch - 1];
+  if(version !== locationVersion) return;
+  current = {book,ch,verses};
+  preferences.last = book.id + '/' + ch;
+  save();
+  const previous = adjacent(book.id,ch,-1), next = adjacent(book.id,ch,1);
+  main.innerHTML = `<div class="layout"><aside class="library" aria-label="Livros da Bíblia">${bookList(book.id)}</aside>
+  <article class="reader"><div class="chapter-bar">
+  ${previous ? `<a class="button" aria-label="Capítulo anterior" href="${previous}">‹</a>` : '<button disabled aria-label="Capítulo anterior">‹</button>'}
+  <button data-action="books" class="mobile-books">Livros</button>${chapterSelector(book.id,ch)}
+  ${next ? `<a class="button" aria-label="Próximo capítulo" href="${next}">›</a>` : '<button disabled aria-label="Próximo capítulo">›</button>'}
+  </div><div class="reading-head"><h1>${escape(label(book.id,ch))}</h1><button data-action="listen">▷ Ouvir capítulo</button></div>
+  <div class="chips"><span class="eyebrow">Bíblia Livre · BLIVRE</span><button class="study-toggle" data-action="chapter-study">Estudo</button></div>
+  <p class="section-title">${escape(readings[book.id + '/' + ch]?.title || 'Texto bíblico')}</p>
+  ${verses.map(([v,body]) => {
+    const key = book.id + '/' + ch + '/' + v;
+    const mark = colors[preferences.marks[key]];
+    return `<button class="verse" id="verso-${escape(v)}" data-verse="${escape(v)}" ${mark ? `data-mark style="--mark:${mark}"` : ''}>
+    <span class="num">${escape(v)}</span><span>${formatVerse(book.id,ch,v,body)}${preferences.notes[key] ? ' <small aria-label="Com anotação">✎</small>' : ''}</span></button>`;
+  }).join('')}</article><aside class="study" aria-label="Estudo"><div class="hero" role="img" aria-label="Paisagem ao amanhecer"></div>${studyContent(book.id,ch)}</aside></div>`;
+  if (focusVerse) {
+    const element = document.getElementById('verso-' + focusVerse);
+    if(element) { element.scrollIntoView({block:'center'}); element.focus({preventScroll:true}); }
+  }
+}
+function displayPrayers(parts) {
+  const book = bookByID(parts[0]) || bookByID(preferences.last.split('/')[0]) || books[0];
+  const intro = editorial[book.id];
+  const index = Number(parts[1]) - 1;
+  const prayerText = ([ref,title,request]) => {
+    const [ch,v] = ref.split(':');
+    return `<article class="card" id="oracao-${intro.prayers.findIndex(item => item[0] === ref) + 1}"><div class="eyebrow">${escape(book.name + ' ' + ref)}</div><h3>${escape(title)}</h3><p>Senhor, ${escape(request)}. Ajuda-nos a viver esta oração nas escolhas de hoje. Amém.</p><a href="${bibleLink(book.id,ch,v.split('-')[0])}">Ler passagem</a></article>`;
+  };
+  main.innerHTML = `<section class="page"><div class="banner"><h1>Orações de ${escape(book.name)}</h1><p>${escape(intro.intro)}</p></div>
+    <div class="formline"><label>Livro <select data-prayer-book>${options(book.id)}</select></label></div>
+    <div class="cards">${intro.prayers.map(prayerText).join('')}</div></section>`;
+  if(index >= 0 && index < 3) $('#oracao-' + (index+1)).scrollIntoView({block:'center'});
+}
+function displayStudies(parts) {
+  const book = bookByID(parts[0]) || bookByID(preferences.last.split('/')[0]) || books[0];
+  main.innerHTML = `<section class="page"><div class="banner"><h1>Estudos</h1><p>Panorama dos livros, notas da edição e guias de leitura.</p></div>
+  <div class="formline"><label>Livro <select data-study-book>${options(book.id)}</select></label></div>
+  <div class="cards"><article class="card"><h3>${escape(book.name)}</h3><p>${escape(editorial[book.id].intro)}</p><a href="${bibleLink(book.id,1)}">Abrir a leitura</a></article>
+  <article class="card"><h3>Estudos de capítulo</h3><p><a href="#biblia/GEN/1">Gênesis 1 · A criação</a></p><p><a href="#biblia/JHN/14">João 14 · O caminho, a verdade e a vida</a></p></article>
+  <article class="card"><h3>Glossário</h3><p><strong>Torá</strong> · termo hebraico para instrução ou lei, usado também para os cinco primeiros livros.</p><p><strong>Abbá</strong> · palavra aramaica para pai, preservada em Marcos 14:36.</p><p><strong>Evangelho</strong> · do grego <i>euangélion</i>, boa notícia.</p></article></div></section>`;
+}
+function showHymnRows() {
+  const q = normalize($('#hymn-search').value);
+  const favoritesOnly = $('#hymn-faves').checked;
+  const rows = hymns.filter(([n,title]) => (!favoritesOnly || preferences.hymns[n]) &&
+    (!q || (/^\d+$/.test(q) ? n === Number(q) : normalize(title).includes(q))));
+  $('#hymn-count').textContent = rows.length + (rows.length === 1 ? ' hino' : ' hinos');
+  $('#hymn-rows').innerHTML = rows.map(([n,title]) => `<div class="row"><a href="https://bibleslide.org/hymns/harpa-crista/${n}/" target="_blank" rel="noopener noreferrer">${n} · ${escape(title)} ↗</a>
+    <button data-hymn="${n}" aria-pressed="${Boolean(preferences.hymns[n])}" aria-label="Favoritar hino ${n}">${preferences.hymns[n] ? '★' : '☆'}</button></div>`).join('') || '<p>Nenhum hino encontrado.</p>';
+}
+async function renderHarpa(version) {
+  hymns ||= await fetchJSON('harpa');
+  if(version !== locationVersion) return;
+  main.innerHTML = `<section class="page"><div class="banner"><h1>Harpa Cristã</h1><p>Índice com 640 hinos. Os títulos abrem uma consulta externa.</p></div>
+  <div class="formline"><input id="hymn-search" type="search" placeholder="Buscar hino ou número" aria-label="Buscar hino ou número"><label><input type="checkbox" id="hymn-faves"> Favoritos</label></div>
+  <p id="hymn-count" class="eyebrow" aria-live="polite"></p><div id="hymn-rows" class="rows"></div></section>`;
+  $('#hymn-search').oninput = showHymnRows;
+  $('#hymn-faves').onchange = showHymnRows;
+  showHymnRows();
+}
+async function renderSearch(query,version) {
+  main.innerHTML = `<section class="page"><h1>Busca</h1><p>Procurando por <strong>${escape(query)}</strong>…</p><div class="rows" id="results"></div></section>`;
+  const term = normalize(query);
+  const list = [];
+  const matches = await Promise.all(books.map(async book => {
+    try {
+      const chapters = await getBook(book.id);
+      return chapters.flatMap((verses,i) => verses.filter(([,body]) => normalize(body).includes(term)).slice(0,100)
+        .map(([v,body]) => [bibleLink(book.id,i+1,v),label(book.id,i+1,v),body]));
+    } catch { return null; }
+  }));
+  if(version !== locationVersion) return;
+  for (const results of matches) if(results) list.push(...results);
+  main.querySelector('p').textContent = `${list.length > 100 ? 'Primeiros 100 de ' : ''}${list.length} resultados para “${query}”.${matches.includes(null) ? ' Alguns livros estavam indisponíveis.' : ''}`;
+  $('#results').innerHTML = list.slice(0,100).map(([href,title,body]) => `<a class="row" href="${href}"><strong>${escape(title)}</strong><span>${escape(body)}</span></a>`).join('');
+}
+function reference(query) {
+  const match = normalize(query).match(/^(.+?)\s*(\d+)(?:\s*[:.]\s*(\d+))?$/);
+  if(!match) return null;
+  const name = match[1].trim();
+  const book = books.find(item => [item.name,item.short,item.id].some(word => normalize(word) === name));
+  if(!book || Number(match[2]) < 1 || Number(match[2]) > book.count) return null;
+  return bibleLink(book.id,Number(match[2]),match[3]);
+}
+$('#search').onsubmit = event => {
+  event.preventDefault();
+  const query = new FormData(event.currentTarget).get('q').trim();
+  if(query) window.location.hash = reference(query) || '#busca/' + encodeURIComponent(query);
+};
+async function route(resetScroll = true) {
+  const version = ++locationVersion;
+  if (!books || !editorial) return;
+  const [tab,...parts] = window.location.hash.slice(1).split('/');
+  const active = branches.some(([key]) => key === tab) ? tab : tab === 'busca' ? 'busca' : 'biblia';
+  $('#nav').innerHTML = branches.map(([key,text,icon]) => `<a href="#${key}" ${key === active ? 'aria-current="page"' : ''}><span class="icon" aria-hidden="true">${icon}</span>${text}</a>`).join('');
+  if (dialog.open && resetScroll) dialog.close();
+  if (resetScroll) window.scrollTo(0,0);
+  try {
+    if(active === 'estudos') displayStudies(parts);
+    else if(active === 'oracoes') displayPrayers(parts);
+    else if(active === 'harpa') await renderHarpa(version);
+    else if(active === 'busca') {
+      let query = '';
+      try { query = decodeURIComponent(parts[0] || '').trim(); } catch {}
+      if(query) await renderSearch(query,version);
+      else main.innerHTML = '<p class="loading">Digite uma palavra ou referência para buscar.</p>';
+    } else await renderBible(parts,version);
+  } catch {
+    if(version === locationVersion) main.innerHTML = '<p class="loading">Não foi possível carregar este conteúdo. Volte à Bíblia ou tente novamente com conexão.</p>';
+  }
+  if(version === locationVersion) refreshPlayer();
+}
+let audio, utterance, stopTimer;
+const synth = window.speechSynthesis;
+function refreshPlayer() {
+  const player = $('#player');
+  player.hidden = !audio;
+  document.querySelector('.verse.playing')?.classList.remove('playing');
+  if(!audio) { player.innerHTML = ''; return; }
+  const item = audio.items[audio.index];
+  if(current?.book.id === audio.id && current.ch === audio.ch && (window.location.hash.startsWith('#biblia') || !window.location.hash)) {
+    document.getElementById('verso-' + item[0])?.classList.add('playing');
+  }
+  player.innerHTML = `<button class="play" data-audio="toggle" aria-label="${audio.paused ? 'Retomar' : 'Pausar'}">${audio.paused ? '▷' : 'Ⅱ'}</button>
+  <button data-audio="prev" aria-label="Versículo anterior">‹</button><button data-audio="next" aria-label="Próximo versículo">›</button>
+  <div class="track"><strong>${escape(label(audio.id,audio.ch,item[0]))}</strong><progress value="${audio.index+1}" max="${audio.items.length}" aria-label="Progresso da narração"></progress></div>
+  <button data-audio="options" aria-label="Ajustes da narração">${preferences.speed}×</button><button data-audio="stop" aria-label="Encerrar narração">×</button>`;
+}
+function stopAudio() {
+  audio = null;
+  utterance = null;
+  clearTimeout(stopTimer);
+  synth?.cancel();
+  refreshPlayer();
+}
+function speak() {
+  if(!audio) return;
+  utterance = null;
+  synth.cancel();
+  synth.resume();
+  const item = audio.items[audio.index];
+  const speech = new SpeechSynthesisUtterance(item[1]);
+  utterance = speech;
+  speech.lang = 'pt-BR';
+  speech.rate = preferences.speed;
+  const voices = synth.getVoices().filter(voice => voice.lang.toLowerCase().replace('_','-') === 'pt-br');
+  const preferredVoice = voices.find(voice => /natural|luciana|google/.test(voice.name.toLowerCase())) || voices[0];
+  if(preferredVoice) speech.voice = preferredVoice;
+  speech.onend = () => {
+    if(utterance !== speech || !audio) return;
+    if(audio.index + 1 >= audio.items.length) stopAudio();
+    else { audio.index++; speak(); }
+  };
+  speech.onerror = event => {
+    if(utterance !== speech || ['interrupted','canceled'].includes(event.error)) return;
+    stopAudio(); notify('Narração indisponível neste dispositivo.');
+  };
+  audio.paused = false;
+  synth.speak(speech);
+  refreshPlayer();
+}
+function startAudio(verse) {
+  if(!synth || !window.SpeechSynthesisUtterance) { notify('Este navegador não oferece narração.'); return; }
+  const {book,ch,verses} = current;
+  const items = verse ? verses.filter(([v]) => v === verse) : verses;
+  if(!items.length) return;
+  clearTimeout(stopTimer);
+  audio = {id:book.id,ch,items,index:0,paused:false};
+  speak();
+}
+function showVerse(number) {
+  const verse = current.verses.find(([v]) => v === number);
+  if(!verse) return;
+  selectedVerse = {number,key:current.book.id + '/' + current.ch + '/' + number,text:verse[1]};
+  const title = label(current.book.id,current.ch,number);
+  const prayers = editorial[current.book.id].prayers.map(([where,heading],i) => {
+    const [ch,range] = where.split(':');
+    const [start,end = start] = range.split('-').map(Number);
+    return Number(ch) === current.ch && Number(number) >= start && Number(number) <= end
+      ? `<p><a href="#oracoes/${current.book.id}/${i+1}">${escape(heading)}</a></p>` : '';
+  }).join('');
+  showDialog(title,`<p>${escape(verse[1])}</p>
+  <div class="actions"><button data-action="verse-audio">Ouvir</button><button data-action="copy">Copiar</button><button data-action="share">Compartilhar</button></div>
+  <h3>Destaque</h3><div class="actions">${Object.entries(colors).map(([name,color]) => `<button data-color="${name}" style="background:${color};color:#202333">${name}</button>`).join('')}<button data-color="">Remover</button></div>
+  <label for="note">Sua anotação</label><textarea id="note">${escape(preferences.notes[selectedVerse.key])}</textarea><button data-action="note">Salvar anotação</button>
+  ${verse[2]?.length ? `<h3>Nota da edição</h3><p>${escape(verse[2].join(' • '))}</p>` : ''}${prayers}`);
+}
+function installed() {
+  return matchMedia('(display-mode: standalone)').matches || navigator.standalone === true || preferences.installed;
+}
+function displaySettings() {
+  const ios = /iPhone|iPad|iPod/.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
+  showDialog('Configurações',`<label>Tamanho do texto <input data-pref="size" type="range" min="19" max="37" value="${preferences.size}"></label>
+  <label>Tema <select data-pref="theme"><option value="light">Marfim</option><option value="dark" ${preferences.theme === 'dark' ? 'selected' : ''}>Escuro</option></select></label>
+  <label><input data-pref="speech" type="checkbox" ${preferences.speech ? 'checked' : ''}> Colorir falas nos trechos revisados</label>
+  <label><input data-pref="focus" type="checkbox" ${preferences.focus ? 'checked' : ''}> Modo leitura</label>
+  <div class="actions"><button data-action="offline">Baixar Bíblia para leitura offline</button><button data-action="backup">Exportar dados</button><label class="button">Importar dados <input id="import" type="file" accept=".json,application/json" hidden></label></div>
+  ${installed() ? '' : `<h3>Instalar aplicativo</h3>${installPrompt ? '<button data-action="install">Instalar aplicativo</button>' : ios ? '<p>No Safari, abra Compartilhar e toque em Adicionar à Tela de Início.</p>' : '<p>No navegador, abra o menu e procure Instalar app ou Adicionar à tela inicial.</p>'}`}
+  <h3>Texto bíblico</h3><p>Bíblia Livre (BLIVRE), © 2018 Diego Santos, Mario Sérgio e Marco Teles. Almeida 1819, edição Textus Receptus. <a href="https://ebible.org/porbr2018/copyright.htm">Fonte</a> · <a href="https://creativecommons.org/licenses/by/4.0/br/">CC BY 4.0 Brasil</a>.</p>
+  <p class="hint">A coloração das falas foi revisada em Gênesis 1 e João 14. Suas anotações e preferências ficam neste dispositivo.</p>`);
+}
+$('#settings').onclick = displaySettings;
+window.addEventListener('beforeinstallprompt', event => {
+  event.preventDefault();
+  installPrompt = event;
+  if(dialog.open && $('#dialog-title').textContent === 'Configurações') displaySettings();
+});
+window.addEventListener('appinstalled', () => {
+  installPrompt = null;
+  preferences.installed = true;
+  save();
+  if(dialog.open && $('#dialog-title').textContent === 'Configurações') displaySettings();
+});
+async function copy(text) {
+  if(navigator.clipboard?.writeText) return navigator.clipboard.writeText(text);
+  const field = document.createElement('textarea');
+  field.value = text;
+  (dialog.open ? $('#dialog-body') : document.body).append(field);
+  field.select();
+  const success = document.execCommand('copy');
+  field.remove();
+  if(!success) throw new Error('copy');
+}
+async function downloadOffline(button) {
+  const worker = navigator.serviceWorker?.controller;
+  if(!worker) { notify('Abra o projeto em HTTPS e recarregue a página para ativar o modo offline.'); return; }
+  button.disabled = true;
+  const original = button.textContent;
+  const channel = new MessageChannel();
+  const time = setTimeout(() => {
+    channel.port1.close();
+    button.disabled = false;
+    button.textContent = original;
+    notify('O download não respondeu. Confira sua conexão e tente novamente.');
+  }, 120000);
+  channel.port1.onmessage = ({data}) => {
+    if(data.progress) { button.textContent = 'Baixando ' + data.progress + '%'; return; }
+    clearTimeout(time);
+    channel.port1.close();
+    button.disabled = false;
+    button.textContent = original;
+    notify(data.ok ? 'Bíblia pronta para leitura offline.' : 'O download ficou incompleto. Tente novamente.');
+  };
+  worker.postMessage({type:'offline',books:books.map(book => book.id)},[channel.port2]);
+}
+document.addEventListener('click', async event => {
+  const button = event.target.closest('button');
+  if(!button) return;
+  if(button.dataset.verse) { showVerse(button.dataset.verse); return; }
+  if(button.dataset.hymn) {
+    const n = button.dataset.hymn;
+    preferences.hymns[n] = !preferences.hymns[n];
+    save(); showHymnRows();
+    document.querySelector(`[data-hymn="${n}"]`)?.focus();
+    return;
+  }
+  if(button.dataset.color !== undefined && selectedVerse) {
+    if(button.dataset.color) preferences.marks[selectedVerse.key] = button.dataset.color;
+    else delete preferences.marks[selectedVerse.key];
+    save(); dialog.close(); route(false); return;
+  }
+  if(button.dataset.audio && audio) {
+    if(button.dataset.audio === 'stop') stopAudio();
+    if(button.dataset.audio === 'prev' || button.dataset.audio === 'next') {
+      audio.index = Math.max(0,Math.min(audio.items.length-1,audio.index + (button.dataset.audio === 'prev' ? -1 : 1)));
+      speak();
+    }
+    if(button.dataset.audio === 'toggle') {
+      if(audio.paused) synth.resume(); else synth.pause();
+      audio.paused = !audio.paused; refreshPlayer();
+    }
+    if(button.dataset.audio === 'options') showDialog('Narração',`<label>Velocidade <select data-pref="speed">${[.75,1,1.25,1.5].map(value => `<option ${value === preferences.speed ? 'selected' : ''}>${value}</option>`).join('')}</select></label><label>Temporizador <select id="timer"><option value="0">No fim da leitura</option><option>5</option><option>15</option><option>30</option></select> minutos</label>`);
+    return;
+  }
+  const action = button.dataset.action;
+  if(action === 'books') showDialog('Livros da Bíblia', `<div class="rows">${bookList(current.book.id)}</div>`);
+  if(action === 'chapter-study') showDialog('Estudo',studyContent(current.book.id,current.ch));
+  if(action === 'listen') startAudio();
+  if(action === 'verse-audio') { dialog.close(); startAudio(selectedVerse.number); }
+  if(action === 'note') {
+    const note = $('#note').value.trim();
+    if(note) preferences.notes[selectedVerse.key] = note;
+    else delete preferences.notes[selectedVerse.key];
+    save(); dialog.close(); route(false); notify('Anotação salva.');
+  }
+  if(action === 'copy' || action === 'share') {
+    const title = label(current.book.id,current.ch,selectedVerse.number);
+    const text = selectedVerse.text + ' — ' + title + ' (Bíblia Livre)';
+    const url = new URL(bibleLink(current.book.id,current.ch,selectedVerse.number),window.location.href).href;
+    try {
+      if(action === 'share' && navigator.share) await navigator.share({title,text,url});
+      else { await copy(action === 'share' ? text + '\n' + url : text); notify('Copiado.'); }
+    } catch (error) { if(error.name !== 'AbortError') notify('Não foi possível compartilhar ou copiar.'); }
+  }
+  if(action === 'install' && installPrompt) {
+    const prompt = installPrompt;
+    installPrompt = null;
+    try {
+      await prompt.prompt();
+      if((await prompt.userChoice).outcome === 'accepted') { preferences.installed = true; save(); }
+    } catch { notify('Abra o menu do navegador para instalar.'); }
+    displaySettings();
+  }
+  if(action === 'offline') downloadOffline(button);
+  if(action === 'backup') {
+    const url = URL.createObjectURL(new Blob([JSON.stringify(preferences,null,2)],{type:'application/json'}));
+    const link = document.createElement('a');
+    link.href = url; link.download = 'jornada-biblica-dados.json'; link.click();
+    setTimeout(() => URL.revokeObjectURL(url),1000);
+  }
+});
+document.addEventListener('change', async event => {
+  const field = event.target;
+  if(field.matches('[data-chapters]')) window.location.hash = bibleLink(current.book.id,field.value);
+  if(field.matches('[data-prayer-book]')) window.location.hash = '#oracoes/' + field.value;
+  if(field.matches('[data-study-book]')) window.location.hash = '#estudos/' + field.value;
+  if(field.dataset.pref) {
+    preferences[field.dataset.pref] = field.type === 'checkbox' ? field.checked : ['size','speed'].includes(field.dataset.pref) ? Number(field.value) : field.value;
+    save(); applyPreferences();
+    if(field.dataset.pref === 'speech') route(false);
+    if(field.dataset.pref === 'speed' && audio && !audio.paused) speak();
+  }
+  if(field.id === 'timer') {
+    clearTimeout(stopTimer);
+    if(Number(field.value)) stopTimer = setTimeout(stopAudio,Number(field.value)*60000);
+    notify(Number(field.value) ? 'Temporizador definido.' : 'A narração para no fim da leitura.');
+  }
+  if(field.id === 'import' && field.files[0]) {
+    try {
+      const data = JSON.parse(await field.files[0].text());
+      const validKey = /^[A-Z0-9]+\/\d+\/\d+(?:-\d+)?$/;
+      if(!data || typeof data !== 'object' || !['notes','marks','hymns'].every(key => data[key] && typeof data[key] === 'object' && !Array.isArray(data[key]))) throw Error();
+      for(const [key,value] of Object.entries(data.notes)) if(validKey.test(key) && typeof value === 'string') preferences.notes[key] = value;
+      for(const [key,value] of Object.entries(data.marks)) if(validKey.test(key) && Object.hasOwn(colors,value)) preferences.marks[key] = value;
+      for(const [key,value] of Object.entries(data.hymns)) if(/^\d+$/.test(key) && Number(key) <= 640 && typeof value === 'boolean') preferences.hymns[key] = value;
+      if(typeof data.last === 'string' && /^[A-Z0-9]+\/\d+$/.test(data.last)) preferences.last = data.last;
+      if(['light','dark'].includes(data.theme)) preferences.theme = data.theme;
+      if(Number.isInteger(data.size) && data.size >= 19 && data.size <= 37) preferences.size = data.size;
+      if([.75,1,1.25,1.5].includes(data.speed)) preferences.speed = data.speed;
+      for(const key of ['speech','focus']) if(typeof data[key] === 'boolean') preferences[key] = data[key];
+      save(); applyPreferences(); dialog.close(); route(false); notify('Dados importados.');
+    } catch { notify('Arquivo de dados inválido.'); }
+  }
+});
+window.addEventListener('hashchange',() => route());
+try {
+  [books,editorial] = await Promise.all([fetchJSON('books'),fetchJSON('editorial')]);
+  if(!window.location.hash) history.replaceState(null,'','#biblia');
+  await route();
+} catch {
+  main.innerHTML = '<p class="loading">Não foi possível abrir os dados do projeto. Sirva a pasta por HTTP para usar o aplicativo.</p>';
+}
+navigator.serviceWorker?.register('./sw.js').catch(() => {});
